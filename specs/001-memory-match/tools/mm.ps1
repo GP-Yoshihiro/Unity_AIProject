@@ -35,7 +35,18 @@ function S {
     [pscustomobject]@{ Phase=$p.Phase.value; M=$p.Matched.value; X=$p.Misses.value; Score=$p.Score.value; Combo=$p.Combo.value; Cur=$p.Cursor.value; Cards=$p.Cards.value }
 }
 function Show($s) { "$($s.Phase) match=$($s.M) miss=$($s.X) score=$($s.Score) combo=$($s.Combo) cur=$($s.Cur) [$($s.Cards)]" }
+# 待ち演出（002 の Blocking）が終わるまで待つ。Blocking がない版ではすぐ戻る
+function WaitUnblocked([double]$limit = 5) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $limit) {
+        $p = (UC get_component_values '{"gameObjectName":"Game","componentType":"MemoryGame"}').data.properties
+        if (-not $p.Blocking -or -not $p.Blocking.value) { return }
+        Start-Sleep -Milliseconds 80
+    }
+    Write-Host "BLOCKED"
+}
 function Key([string]$k) {
+    WaitUnblocked
     $r = UC input_keyboard (@{ key = $k; action = 'press'; holdSeconds = 0.08 } | ConvertTo-Json -Compress)
     if (-not $r.success) { Write-Host "KEY FAIL $k $($r | ConvertTo-Json -Compress -Depth 4)" }
     Start-Sleep -Milliseconds 300

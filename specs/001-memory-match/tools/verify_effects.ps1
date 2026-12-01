@@ -24,7 +24,7 @@ for ($n=1; $n -le 6; $n++) {
   if ($null -eq $a) { $a=$dn | ? { $know[$_] } | select -First 1 }
   $c=$dn | ? { $_ -ne $a -and $know[$_] -eq $know[$a] } | select -First 1; if ($null -eq $c) { $c=$dn | ? { $_ -ne $a -and -not $know[$_] } | select -First 1 }
   Flip2 $a; Go2 $c
-  $null = UC input_keyboard '{"key":"space","action":"press","holdSeconds":0.05}'; Start-Sleep -Milliseconds 60
+  WaitUnblocked; $null = UC input_keyboard '{"key":"space","action":"press","holdSeconds":0.05}'; Start-Sleep -Milliseconds 60
   FastShot "E1_combo$n"; $f=FX; $v=V
   $txt = if ($n -ge 2) { "$n COMBO! +$(100*[math]::Min($n,5))" } else { '+100' }
   ChkF "E1/E2 ${n}連続 → 段階$([math]::Min($n,5))・$txt" ($f.Level -eq [math]::Min($n,5) -and $f.Combo -eq $n -and $f.Text -eq $txt -and $f.Count -eq $n -and [int]$v.Combo -eq $n) $f
@@ -39,7 +39,7 @@ foreach ($key in 'r','escape') {
   for ($k=0; $k -lt 30 -and -not $done; $k++) { $v=V; if ($v.Phase -eq 'ShowingMiss') { FastKey 'space'; $v=V }; if ($v.Phase -eq 'GameOver') { FastKey 'r'; $kn=@{}; Start-Sleep -Milliseconds 200; $v=V }
     $dn=@(Down $v); $a=$dn | ? { $x=$_; $kn[$x] -and @($dn | ? { $_ -ne $x -and $kn[$_] -eq $kn[$x] }).Count } | select -First 1; if ($null -eq $a) { $a=$dn | ? { -not $kn[$_] } | select -First 1 }
     Flip2 $a; (Up (V)).GetEnumerator() | % { $kn[$_.Key]=$_.Value }; $c=$dn | ? { $_ -ne $a -and $kn[$_] -eq $kn[$a] } | select -First 1; if ($null -eq $c) { $c=$dn | ? { $_ -ne $a -and -not $kn[$_] } | select -First 1 }
-    $m0=[int](V).Matched; Go2 $c; $null = UC input_keyboard '{"key":"space","action":"press","holdSeconds":0.05}'; Start-Sleep -Milliseconds 60; $v=V; (Up $v).GetEnumerator() | % { $kn[$_.Key]=$_.Value }
+    $m0=[int](V).Matched; Go2 $c; WaitUnblocked; $null = UC input_keyboard '{"key":"space","action":"press","holdSeconds":0.05}'; Start-Sleep -Milliseconds 60; $v=V; (Up $v).GetEnumerator() | % { $kn[$_.Key]=$_.Value }
     if ([int]$v.Matched -gt $m0) { $f0=FX; FastKey $key; $f=FX; $v=V; ChkF "E4 演出中の $key で消える (直前 playing=$($f0.Playing))" ($f0.Playing -and -not $f.Playing -and $f.Text -eq '' -and $(if ($key -eq 'r') { $v.Phase -eq 'PickFirst' -and [int]$v.Matched -eq 0 } else { $v.Phase -eq 'Menu' })) $f; $done=$true } }
   if (-not $done) { $script:ng++; "NG $key 未成立" }
 }

@@ -1,3 +1,4 @@
+using MemoryMatch.Core;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -17,6 +18,62 @@ namespace MemoryMatch
         private Text _tag;
         private Text _value;
         private Text _detail;
+
+        private const float BounceSeconds = 0.3f;
+        private readonly CountUp _count = new CountUp();
+        private bool _counting;
+        private float _bounceAge = float.MaxValue;
+        private float _tickTimer;
+
+        /// <summary>数え上げで表示中の値。</summary>
+        public int ShownValue => _count.Shown;
+
+        /// <summary>数え上げの1段ごとに呼ばれる（音を鳴らす用）。</summary>
+        public event System.Action Ticked;
+
+        /// <summary>数値を数え上げで表示する。増えたときだけ枠を弾ませる。</summary>
+        public void ShowNumber(string title, int value, string detail, Color color, bool active)
+        {
+            _counting = true;
+            if (value != _count.Target)
+            {
+                _count.SetTarget(value);
+                if (_count.Rising) Bounce();
+            }
+            Draw(title, Format(_count.Shown), detail, color, active);
+        }
+
+        public void Snap()
+        {
+            _count.Snap();
+            if (_value != null && _counting) _value.text = Format(_count.Shown);
+        }
+
+        /// <summary>着地や加点で枠を少し大きくして戻す。</summary>
+        public void Bounce() => _bounceAge = 0f;
+
+        private static string Format(int value) => value.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture);
+
+        private void Update()
+        {
+            if (_counting && _count.IsCounting)
+            {
+                _count.Advance(Time.deltaTime);
+                _value.text = Format(_count.Shown);
+                _tickTimer -= Time.deltaTime;
+                if (_tickTimer <= 0f)
+                {
+                    _tickTimer = 0.06f;
+                    Ticked?.Invoke();
+                }
+            }
+            if (_bounceAge < BounceSeconds)
+            {
+                _bounceAge += Time.deltaTime;
+                float s = 1f + 0.08f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(_bounceAge / BounceSeconds));
+                transform.localScale = new Vector3(s, s, 1f);
+            }
+        }
 
         private void Ensure()
         {
@@ -45,6 +102,12 @@ namespace MemoryMatch
         }
 
         public void Show(string title, string value, string detail, Color color, bool active)
+        {
+            _counting = false;
+            Draw(title, value, detail, color, active);
+        }
+
+        private void Draw(string title, string value, string detail, Color color, bool active)
         {
             Ensure();
             bool hasDetail = detail.Length > 0;

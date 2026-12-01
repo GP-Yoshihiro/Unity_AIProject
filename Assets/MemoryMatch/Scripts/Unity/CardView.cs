@@ -21,8 +21,11 @@ namespace MemoryMatch
         private static readonly Color RedSuit = new Color(0.8f, 0.06f, 0.1f);
         private static readonly Color BlackSuit = new Color(0.08f, 0.08f, 0.1f);
 
-        private const float FlipSeconds = 0.16f;
+        /// <summary>めくりの回転の長さ。半分で幅が0になり、そこで面を差し替える。</summary>
+        public const float FlipSeconds = 0.24f;
         private const float MotionSeconds = 0.45f;
+        private const float GlowSeconds = 0.5f;
+        private static readonly Color GlowColor = new Color(1f, 0.9f, 0.45f, 0.75f);
 
         [SerializeField] private Image background;
         [SerializeField] private Text symbol;
@@ -33,9 +36,19 @@ namespace MemoryMatch
         private Image _chip;
         private Text _topIndex;
         private Text _bottomIndex;
+        private Image _glow;
         private Vector2 _size;
         private float _bounceAge = float.MaxValue;
         private float _wiggleAge = float.MaxValue;
+        private float _flipAge = float.MaxValue;
+        private float _glowAge = float.MaxValue;
+        private bool _shownUp;
+        private bool _flipToUp;
+        private System.Action _pendingDraw;
+
+        /// <summary>並べたときの定位置。配る動きの行き先。</summary>
+        public Vector2 Home { get; private set; }
+        public bool IsFlipping => _flipAge < FlipSeconds;
 
         private void Ensure()
         {
@@ -59,6 +72,76 @@ namespace MemoryMatch
             owner.verticalOverflow = VerticalWrapMode.Overflow;
             var outline = owner.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color(0f, 0f, 0f, 0.8f);
+            _glow = UiBuilder.AddImage("Glow", transform, ArtKind.CardFront, Color.clear);
+            _glow.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// 表裏を描く。animate なら横回転し、幅が0になった時点で draw を呼ぶ（それまでは前の面のまま）。
+        /// 回転中に再び呼ばれたら、差し替える面だけを新しくする。
+        /// </summary>
+        public void Present(bool faceUp, System.Action draw, bool animate)
+        {
+            Ensure();
+            if (_flipAge < FlipSeconds / 2f)
+            {
+                _pendingDraw = draw;
+                _flipToUp = faceUp;
+                return;
+            }
+            if (animate && faceUp != _shownUp)
+            {
+                _pendingDraw = draw;
+                _flipToUp = faceUp;
+                _flipAge = 0f;
+                _bounceAge = float.MaxValue;
+                return;
+            }
+            _shownUp = faceUp;
+            draw();
+        }
+
+        /// <summary>回転を飛ばして最終の面にする。</summary>
+        public void Finish()
+        {
+            if (_flipAge < FlipSeconds) EndFlip();
+            ApplyDraw();
+            transform.localScale = Vector3.one;
+        }
+
+        /// <summary>配る動き。k=0 は山の位置で見えず、k=1 で定位置。</summary>
+        public void ShowDealt(float k, Vector2 deck)
+        {
+            var rect = (RectTransform)transform;
+            if (k >= 1f)
+            {
+                rect.anchoredPosition = Home;
+                if (!IsFlipping && _bounceAge >= MotionSeconds) transform.localScale = Vector3.one;
+                if (_wiggleAge >= MotionSeconds) transform.localRotation = Quaternion.identity;
+                return;
+            }
+            float e = 1f - (1f - k) * (1f - k) * (1f - k);
+            rect.anchoredPosition = Vector2.LerpUnclamped(deck, Home, e);
+            transform.localScale = k <= 0f ? Vector3.zero : Vector3.one;
+            transform.localRotation = Quaternion.Euler(0f, 0f, (1f - e) * 25f);
+        }
+
+        /// <summary>祭り演出で1回だけ光る。</summary>
+        public void Glow(float delay) => _glowAge = -delay;
+
+        private void ApplyDraw()
+        {
+            if (_pendingDraw == null) return;
+            _shownUp = _flipToUp;
+            var draw = _pendingDraw;
+            _pendingDraw = null;
+            draw();
+        }
+
+        private void EndFlip()
+        {
+            _flipAge = float.MaxValue;
+            if (_flipToUp) _bounceAge = 0f;
         }
 
         public void ShowBack()
@@ -143,28 +226,53 @@ namespace MemoryMatch
             }
         }
 
-        /// <summary>めくる動き。横に開いてから弾む。</summary>
-        public void Bounce() => _bounceAge = 0f;
-
         /// <summary>ミスしたときに左右へ揺れる。</summary>
         public void Wiggle() => _wiggleAge = 0f;
 
         public void ResetMotion()
         {
-            _bounceAge = _wiggleAge = float.MaxValue;
+            ApplyDraw();
+            _bounceAge = _wiggleAge = _flipAge = _glowAge = float.MaxValue;
             transform.localScale = Vector3.one;
             transform.localRotation = Quaternion.identity;
+            ((RectTransform)transform).anchoredPosition = Home;
+            if (_glow != null) _glow.gameObject.SetActive(false);
         }
 
         private void Update()
         {
-            if (_bounceAge < MotionSeconds)
+            if (_flipAge < FlipSeconds)
+            {
+                float half = FlipSeconds / 2f;
+                bool firstHalf = _flipAge < half;
+                _flipAge += Time.deltaTime;
+                if (firstHalf && _flipAge >= half) ApplyDraw();
+                float width = _flipAge < half ? 1f - _flipAge / half : Mathf.Clamp01((_flipAge - half) / half);
+                transform.localScale = new Vector3(width, 1f, 1f);
+                if (_flipAge >= FlipSeconds)
+                {
+                    ApplyDraw();
+                    transform.localScale = Vector3.one;
+                    EndFlip();
+                }
+            }
+            else if (_bounceAge < MotionSeconds)
             {
                 _bounceAge += Time.deltaTime;
                 float k = Mathf.Clamp01(1f - _bounceAge / MotionSeconds);
-                float bounce = 1f + 0.14f * k * Mathf.Cos(_bounceAge * 22f);
-                transform.localScale = new Vector3(bounce * Mathf.Clamp01(_bounceAge / FlipSeconds), bounce, 1f);
+                float bounce = 1f + 0.08f * k * Mathf.Cos(_bounceAge * 22f);
+                transform.localScale = new Vector3(bounce, bounce, 1f);
                 if (_bounceAge >= MotionSeconds) transform.localScale = Vector3.one;
+            }
+            if (_glowAge < GlowSeconds)
+            {
+                _glowAge += Time.deltaTime;
+                bool on = _glowAge >= 0f && _glowAge < GlowSeconds;
+                if (on && !_glow.gameObject.activeSelf) _glow.transform.SetAsLastSibling();
+                _glow.gameObject.SetActive(on);
+                var c = GlowColor;
+                c.a *= Mathf.Sin(Mathf.PI * Mathf.Clamp01(_glowAge / GlowSeconds));
+                _glow.color = c;
             }
             if (_wiggleAge < MotionSeconds)
             {
@@ -179,8 +287,10 @@ namespace MemoryMatch
         {
             Ensure();
             _size = size;
+            Home = position;
             float w = size.x, h = size.y;
             UiBuilder.Put(background, position.x, position.y, w, h);
+            UiBuilder.Put(_glow, 0f, 0f, w + 10f, h + 10f);
             UiBuilder.Put(symbol, 0f, 0f, w, h);
             symbol.alignment = TextAnchor.MiddleCenter;
             symbol.lineSpacing = 0.85f;
