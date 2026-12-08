@@ -14,7 +14,7 @@ namespace MemoryMatch.Tests
         [Test]
         public void UT21_ThereAreSixteenSounds()
         {
-            Assert.That(Enum.GetValues(typeof(SoundId)).Length, Is.EqualTo(16));
+            Assert.That(Enum.GetValues(typeof(SoundId)).Length, Is.EqualTo(19)); // 003: Typing・Unlock・Locked を追加
         }
 
         [Test]

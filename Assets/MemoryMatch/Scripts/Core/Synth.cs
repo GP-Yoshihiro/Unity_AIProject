@@ -2,7 +2,7 @@ using System;
 
 namespace MemoryMatch.Core
 {
-    public enum SoundId { Cursor, Flip, TurnBack, Deal, Match, Miss, Turn, Ready, Go, Tick, Reveal, Win, Lose, MenuMove, MenuSelect, VolumeCheck }
+    public enum SoundId { Cursor, Flip, TurnBack, Deal, Match, Miss, Turn, Ready, Go, Tick, Reveal, Win, Lose, MenuMove, MenuSelect, VolumeCheck, Typing, Unlock, Locked }
 
     public enum Wave { Sine, Triangle, Square, Noise }
 
@@ -31,6 +31,16 @@ namespace MemoryMatch.Core
                     b.Tone(0.07f, 0.14f, Midi(83), Wave.Sine, 0.3f);
                     break;
                 case SoundId.VolumeCheck: b.Tone(0f, 0.14f, Midi(79), Wave.Triangle, 0.4f); break;
+                case SoundId.Typing: b.Tone(0f, 0.04f, Midi(86), Wave.Triangle, 0.15f); break;
+                case SoundId.Unlock:
+                    b.Tone(0f, 0.1f, Midi(79), Wave.Triangle, 0.25f);
+                    b.Tone(0.08f, 0.1f, Midi(84), Wave.Triangle, 0.25f);
+                    b.Tone(0.16f, 0.3f, Midi(88), Wave.Sine, 0.25f);
+                    break;
+                case SoundId.Locked:
+                    b.Tone(0f, 0.08f, Midi(55), Wave.Square, 0.1f);
+                    b.Tone(0.07f, 0.1f, Midi(54), Wave.Square, 0.1f);
+                    break;
                 case SoundId.Flip:
                     b.Tone(0f, 0.05f, 0f, Wave.Noise, 0.12f);
                     b.Tone(0.01f, 0.05f, Midi(74), Wave.Triangle, 0.1f);

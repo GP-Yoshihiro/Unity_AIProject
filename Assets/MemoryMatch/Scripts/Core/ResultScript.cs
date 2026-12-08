@@ -50,6 +50,9 @@ namespace MemoryMatch.Core
             return new ResultScript(lines, new RankGroup[0], score, cleared);
         }
 
+        /// <summary>新モードの1人用。lines の先頭は見出し、最後はスコアの行（数え上げに使う）。</summary>
+        public static ResultScript Solo(string[] lines, int score, bool celebrate) => new ResultScript(lines, new RankGroup[0], score, celebrate);
+
         public static ResultScript Versus(int[] ranks, bool[] isCpu)
         {
             var groups = Enumerable.Range(0, ranks.Length)

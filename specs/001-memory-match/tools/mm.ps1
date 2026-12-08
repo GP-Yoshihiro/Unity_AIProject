@@ -64,6 +64,9 @@ function StartPlay {
     $null = UC play_game
     for ($i = 0; $i -lt 30; $i++) { Start-Sleep 1; $s = & $script:u editor status --output json 2>$null | ConvertFrom-Json; if ($s.data.editor.isPlaying) { break } }
     $null = UC manage_windows '{"action":"focus","windowType":"GameView"}'; Start-Sleep 2
+    # 起動直後（BGM の合成など）に押したキーを取りこぼさないよう、メニューが読めるまで待つ
+    for ($i = 0; $i -lt 30; $i++) { $p = (UC get_component_values '{"gameObjectName":"Game","componentType":"MemoryGame"}').data.properties; if ($p.Phase.value -eq 'Menu') { break }; Start-Sleep -Milliseconds 300 }
+    Start-Sleep -Milliseconds 500
     "playing=$($s.data.editor.isPlaying)"
 }
 function StopPlay { $null = UC stop_game; Start-Sleep 3; $s = & $script:u editor status --output json | ConvertFrom-Json; "playing=$($s.data.editor.isPlaying)" }
@@ -76,5 +79,11 @@ function Shot([string]$n) {
 
 # 検証用のシードを Edit Mode で設定する（シーンは保存しない）
 function UseSeed([int]$seed) { Eval ('var g=UnityEngine.GameObject.Find("Game").GetComponent("MemoryGame"); var so=new UnityEditor.SerializedObject(g); so.FindProperty("useFixedSeed").boolValue=true; so.FindProperty("fixedSeed").intValue=' + $seed + '; so.ApplyModifiedPropertiesWithoutUndo(); return "seed (unsaved)";') }
+# 003: 保存先を検証用に替え（古いファイルは消す）、unlockAll で全解放にする（シーンは保存しない）
+function UseVerifySave([bool]$all = $true) {
+    $dir = Eval 'return UnityEngine.Application.persistentDataPath;'
+    foreach ($f in 'verify_progress.txt','verify_progress.txt.tmp','verify_progress.txt.bad') { Remove-Item (Join-Path $dir $f) -ErrorAction SilentlyContinue }
+    Eval ('var g=UnityEngine.GameObject.Find("Game").GetComponent("MemoryGame"); var so=new UnityEditor.SerializedObject(g); so.FindProperty("saveFileName").stringValue="verify_progress.txt"; so.FindProperty("unlockAll").boolValue=' + $(if ($all) {'true'} else {'false'}) + '; so.ApplyModifiedPropertiesWithoutUndo(); return "verify save (unsaved)";')
+}
 # 保存済みのシーンを読み直し、検証用の設定を捨てる
 function ReloadScene { Eval 'UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/MemoryMatch/Scenes/MemoryMatch.unity"); return "reloaded";' }

@@ -17,7 +17,7 @@ namespace MemoryMatch.Tests
         {
             var m = new MenuState();
             Assert.That(m.Row, Is.EqualTo(MenuRow.Mode));
-            m = AtRow(3);
+            m = AtRow(10);
             Assert.That(m.Row, Is.EqualTo(MenuRow.Bgm));
             m.Move(0, 1);
             Assert.That(m.Row, Is.EqualTo(MenuRow.Se));
@@ -28,7 +28,7 @@ namespace MemoryMatch.Tests
         [Test]
         public void UT24_ModeStaysVsHumanOnTheVolumeRows()
         {
-            var m = AtRow(4);
+            var m = AtRow(11);
             Assert.That(m.Mode, Is.EqualTo(GameMode.VsHuman));
             Assert.That(m.Spec, Is.SameAs(BoardSpec.Trump));
         }
@@ -36,11 +36,9 @@ namespace MemoryMatch.Tests
         [Test]
         public void UT24_LeftRightOnVolumeRowsOnlyChangesVolume()
         {
-            var m = new MenuState();
-            m.Move(0, 1);
+            var m = AtRow(4);
             m.Move(1, 0); // VS CPU 3人
-            m.Move(0, 1);
-            m.Move(0, 1); // BGM
+            for (int i = 0; i < 6; i++) m.Move(0, 1); // BGM（003: 間にランキングなどの行が入った）
             m.Move(1, 0);
             m.Move(1, 0);
             Assert.That(m.Volume.Bgm, Is.EqualTo(VolumeSettings.DefaultBgm + 2));
@@ -48,8 +46,7 @@ namespace MemoryMatch.Tests
             m.Move(0, 1); // SE
             m.Move(-1, 0);
             Assert.That(m.Volume.Se, Is.EqualTo(VolumeSettings.DefaultSe - 1));
-            m.Move(0, -1);
-            m.Move(0, -1);
+            for (int i = 0; i < 6; i++) m.Move(0, -1);
             Assert.That(m.Mode, Is.EqualTo(GameMode.VsHuman));
             Assert.That(m.PlayerCount, Is.EqualTo(3));
         }
@@ -59,9 +56,9 @@ namespace MemoryMatch.Tests
         {
             var m = new MenuState();
             m.Move(1, 0); // NORMAL
-            for (int i = 0; i < 4; i++) m.Move(0, 1);
+            for (int i = 0; i < 11; i++) m.Move(0, 1);
             m.Move(1, 0);
-            for (int i = 0; i < 4; i++) m.Move(0, -1);
+            for (int i = 0; i < 11; i++) m.Move(0, -1);
             Assert.That(m.Mode, Is.EqualTo(GameMode.Solo));
             Assert.That(m.Spec, Is.SameAs(BoardSpec.Normal));
         }
@@ -69,7 +66,7 @@ namespace MemoryMatch.Tests
         [Test]
         public void UT24_UpFromBgmReturnsToTheVsHumanRow()
         {
-            var m = AtRow(3);
+            var m = AtRow(6); // 003: VS PLAYERS の下はランキングの行
             m.Move(0, -1);
             Assert.That(m.Row, Is.EqualTo(MenuRow.Mode));
             Assert.That(m.Mode, Is.EqualTo(GameMode.VsHuman));

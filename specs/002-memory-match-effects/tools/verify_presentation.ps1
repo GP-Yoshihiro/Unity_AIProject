@@ -28,7 +28,7 @@ function Watch([hashtable]$shots = @{}, [double]$limit = 8) {
     [pscustomobject]@{ Steps = $seen; Seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2); Last = $v }
 }
 function Want($name) { $Only.Count -eq 0 -or $Only -contains $name }
-function ToMenuTop { for ($k = 0; $k -lt 5; $k++) { FastKey 'upArrow' } }
+function ToMenuTop { for ($k = 0; $k -lt 12; $k++) { FastKey 'upArrow' } }
 
 # 見えたものを覚えながら、指定どおりにめくる（lib2 の Flip2 は Blocking を待ってから押す）
 $script:know = @{}
@@ -58,7 +58,7 @@ if (Want 'menu') {
     StartPlay
     $v = P; $bgm0 = [int]$v.BgmVolume; $se0 = [int]$v.SeVolume
     Chk3 'S4 メニューは Mode 行から' ($v.MenuRow -eq 'Mode' -and $v.Phase -eq 'Menu') $v
-    for ($k = 0; $k -lt 3; $k++) { FastKey 'downArrow' }; FastKey 'rightArrow'
+    for ($k = 0; $k -lt 10; $k++) { FastKey 'downArrow' }; FastKey 'rightArrow'
     $v = P; Chk3 'S4 BGM 行で右 → +1' ($v.MenuRow -eq 'Bgm' -and [int]$v.BgmVolume -eq [math]::Min(10, $bgm0 + 1) -and $v.Mode -eq 'VsHuman') $v
     FastKey 'downArrow'; FastKey 'leftArrow'
     $v = P; Chk3 'S4 SE 行で左 → -1（モードは変わらない）' ($v.MenuRow -eq 'Se' -and [int]$v.SeVolume -eq [math]::Max(0, $se0 - 1) -and $v.Mode -eq 'VsHuman') $v
@@ -66,7 +66,7 @@ if (Want 'menu') {
     StopPlay; StartPlay
     $v = P; Chk3 'S5 Play を止めて再開しても保持' ([int]$v.BgmVolume -eq [math]::Min(10, $bgm0 + 1) -and [int]$v.SeVolume -eq [math]::Max(0, $se0 - 1)) $v
     Chk3 'S3 BGM 再生中' ($v.BgmPlaying -eq $true) $v
-    for ($k = 0; $k -lt 3; $k++) { FastKey 'downArrow' }; FastKey 'leftArrow'; FastKey 'downArrow'; FastKey 'rightArrow'
+    for ($k = 0; $k -lt 10; $k++) { FastKey 'downArrow' }; FastKey 'leftArrow'; FastKey 'downArrow'; FastKey 'rightArrow'
     $v = P; Chk3 'S5 元の音量に戻す' ([int]$v.BgmVolume -eq $bgm0 -and [int]$v.SeVolume -eq $se0) $v
     StopPlay
 }
@@ -126,7 +126,7 @@ if (Want 'solo') {
 
 if (Want 'vscpu') {
     "-- Q1, Q5, Q8: 対CPU（2人、トランプ52枚）"
-    StartPlay; FastKey 'downArrow'; Raw 'space'
+    StartPlay; for ($k = 0; $k -lt 4; $k++) { FastKey 'downArrow' }; Raw 'space'
     $w = Watch @{ Deal = 'F1_deal'; Banner = 'U3_banner_first' } 10
     Chk3 "F1/U3 配る→READY→最初の手番の帯（$($w.Steps -join '>') $($w.Seconds)s）" (($w.Steps -join '>') -eq 'Fade>Deal>Ready>Banner' -and -not $w.Last.Blocking) $w.Last
     $script:know = @{}
@@ -151,7 +151,7 @@ if (Want 'vscpu') {
 
 if (Want 'vshuman') {
     "-- Q7: 対人 2人を最後まで"
-    StartPlay; FastKey 'downArrow'; FastKey 'downArrow'; Raw 'space'; $null = Watch @{} 10
+    StartPlay; for ($k = 0; $k -lt 5; $k++) { FastKey 'downArrow' }; Raw 'space'; $null = Watch @{} 10
     $script:know = @{}
     $n = 0; $collectShot = $false
     while ((V).Phase -ne 'Cleared' -and $n++ -lt 120) {
@@ -179,13 +179,13 @@ if (Want 'vshuman') {
 if (Want 'mute') {
     "-- Q10 後半: SE=0 では鳴らさない"
     StartPlay
-    for ($k = 0; $k -lt 4; $k++) { FastKey 'downArrow' }
+    for ($k = 0; $k -lt 11; $k++) { FastKey 'downArrow' }
     $se0 = [int](P).SeVolume; for ($k = 0; $k -lt 10; $k++) { FastKey 'leftArrow' }
     $before = (P).SoundCounts
     ToMenuTop; Raw 'space'; $null = Watch; Mismatch; FastKey 'space'
     $v = P; Chk3 "S1 SE=0 で回数が増えない（$before → $($v.SoundCounts)）" ([int]$v.SeVolume -eq 0 -and $v.SoundCounts -eq $before) $v
     Raw 'escape'; $null = Watch @{} 3
-    for ($k = 0; $k -lt 4; $k++) { FastKey 'downArrow' }; for ($k = 0; $k -lt $se0; $k++) { FastKey 'rightArrow' }
+    for ($k = 0; $k -lt 11; $k++) { FastKey 'downArrow' }; for ($k = 0; $k -lt $se0; $k++) { FastKey 'rightArrow' }
     $v = P; Chk3 'S5 SE を元に戻す' ([int]$v.SeVolume -eq $se0) $v
     StopPlay
 }

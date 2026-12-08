@@ -12,4 +12,5 @@ function Flip2([int]$i) { Go2 $i; $b = (V).Cards; FastKey 'space'; for ($n=0;$n 
 function Up($v) { $a = $v.Cards -split ' '; $h = @{}; for ($i=0;$i -lt $a.Count;$i++) { if ($a[$i] -ne '--') { $h[$i] = $a[$i].Trim('*') } }; $h }
 function Rank($code) { if ($code.Length -gt 1) { $code.Substring(1) } else { $code } }
 function Down($v) { $a = $v.Cards -split ' '; 0..($a.Count-1) | ? { $a[$_] -eq '--' } }
-function Menu([int]$mode, [int]$opt) { for ($k=0;$k -lt $mode;$k++) { FastKey 'downArrow' }; for ($k=0;$k -lt $opt;$k++) { FastKey 'rightArrow' } }
+# 旧番号（0=SOLO, 1=VS CPU, 2=VS PLAYERS）を 003 のメニューの行（0, 4, 5）に読み替える
+function Menu([int]$mode, [int]$opt) { $line = @(0, 4, 5)[$mode]; for ($k=0;$k -lt $line;$k++) { FastKey 'downArrow' }; for ($k=0;$k -lt $opt;$k++) { FastKey 'rightArrow' } }

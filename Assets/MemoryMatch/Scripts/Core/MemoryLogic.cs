@@ -23,9 +23,11 @@ namespace MemoryMatch.Core
         private readonly int[] _combos;
         private readonly List<int> _turned = new List<int>();
 
-        public MemoryLogic(int[] deck, int playerCount = 1, BoardSpec spec = null)
+        /// <param name="missLimit">ミス上限。null は盤面の値、0 は上限なし。</param>
+        public MemoryLogic(int[] deck, int playerCount = 1, BoardSpec spec = null, int? missLimit = null)
         {
             Spec = spec ?? BoardSpec.Easy;
+            MissLimit = missLimit ?? Spec.MissLimit;
             _faces = new CardFace[Spec.CardCount];
             _owners = new int[Spec.CardCount];
             PlayerCount = playerCount;
@@ -36,6 +38,7 @@ namespace MemoryMatch.Core
         }
 
         public BoardSpec Spec { get; }
+        public int MissLimit { get; }
         public int PlayerCount { get; }
         public int CurrentPlayer { get; private set; }
         public int OwnerAt(int index) => _faces[index] == CardFace.Matched ? _owners[index] : -1;
@@ -81,6 +84,19 @@ namespace MemoryMatch.Core
             Phase = GamePhase.PickFirst;
         }
 
+        /// <summary>前の盤面から得点と連続数を引き継ぐ（1人用、開始直後のみ）。</summary>
+        public void Carry(int score, int combo)
+        {
+            _scores[0] = score;
+            _combos[0] = combo;
+        }
+
+        /// <summary>時間切れで終える。表の2枚はそのまま。</summary>
+        public void TimeUp()
+        {
+            if (!IsOver) Phase = GamePhase.GameOver;
+        }
+
         public void PressSpace()
         {
             if (IsOver) return;
@@ -114,7 +130,7 @@ namespace MemoryMatch.Core
                 Misses++;
                 _combos[player] = 0;
                 _scores[player] = Math.Max(0, _scores[player] - MissPenalty);
-                Phase = !IsVersus && Misses == Spec.MissLimit ? GamePhase.GameOver : GamePhase.ShowingMiss;
+                Phase = !IsVersus && Misses == MissLimit ? GamePhase.GameOver : GamePhase.ShowingMiss;
             }
         }
 

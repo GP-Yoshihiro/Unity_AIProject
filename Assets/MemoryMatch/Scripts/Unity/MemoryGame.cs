@@ -9,6 +9,9 @@ using UnityEngine.UI;
 
 namespace MemoryMatch
 {
+    /// <summary>今の画面。Initials はリザルトに重ねるイニシャル入力。</summary>
+    public enum MenuScreen { Menu, Game, Initials, Ranking, Achievements }
+
     /// <summary>入力をルールへ渡し、結果を表示する。公開プロパティは CLI での状態取得に使う。</summary>
     public sealed class MemoryGame : MonoBehaviour
     {
@@ -18,6 +21,7 @@ namespace MemoryMatch
         private const float FadeSeconds = 0.4f;
         private const float ReadySeconds = 1.2f;
         private const float BannerSeconds = 0.9f;
+        private const float StageClearSeconds = 0.8f;
         private static readonly Vector2 DeckPosition = new Vector2(0f, 330f);
 
         private const float CardAspect = 0.72f;
@@ -41,6 +45,10 @@ namespace MemoryMatch
         [SerializeField] private GameObject menuPanel;
         [SerializeField] private Text menuText;
 
+        [Header("検証用（シーンには保存しない）")]
+        [SerializeField] private string saveFileName = "memorymatch_progress.txt";
+        [SerializeField] private bool unlockAll;
+
         private readonly KeyEdge _left = new KeyEdge(Key.LeftArrow);
         private readonly KeyEdge _right = new KeyEdge(Key.RightArrow);
         private readonly KeyEdge _up = new KeyEdge(Key.UpArrow);
@@ -56,6 +64,11 @@ namespace MemoryMatch
         private DeckShuffler _shuffler;
         private CpuPlayer _cpu;
         private MemoryLogic _logic; // null の間はモード選択
+        private RunSession _session;
+        private GameClock _clock;
+        private RecordStore _store;
+        private ProgressBook _book;
+        private MenuScreen _screen = MenuScreen.Menu;
         private float _cpuTimer;
 
         private SoundPlayer _sound;
@@ -63,8 +76,23 @@ namespace MemoryMatch
         private CardFlight _flight;
         private Celebration _celebration;
         private ResultView _resultView;
+        private HudClock _hud;
+        private Toast _toast;
+        private RecordScreens _screens;
+        private Text _menuSide;
+        private Image _previewBack;
+        private Image _previewTable;
 
         private Action _atFadeMiddle; // 暗転の中間で行う画面の切り替え
+        private Action _atStageEnd; // STAGE CLEAR の後に次の盤面を配る
+        private PlayResult _played; // 自然に終わったゲームの結果。記録を確定するまで持つ
+        private bool _newRecord;
+        private readonly Queue<int> _initialsQueue = new Queue<int>();
+        private InitialsInput _initials = new InitialsInput();
+        private int _initialsPlayer;
+        private int _rankingIndex;
+        private int _achievementScroll;
+        private readonly List<string> _toastLog = new List<string>();
         private bool _snapPanels;
         private int _bannerPlayer;
         private ResultScript _result;
@@ -85,8 +113,8 @@ namespace MemoryMatch
         public int Cursor => _logic?.Cursor ?? 0;
         public int Columns => _logic?.Spec.Columns ?? 0;
         public int Rows => _logic?.Spec.Rows ?? 0;
-        public int MissLimit => _logic?.Spec.MissLimit ?? 0;
-        public string Difficulty => _menu.Mode == GameMode.Solo ? _menu.DifficultyName : "";
+        public int MissLimit => _logic?.MissLimit ?? 0;
+        public string Difficulty => _menu.HasDifficulty ? _menu.DifficultyName : "";
         public string Combos => _logic == null ? "" : string.Join(" ", Players().Select(p => _logic.ComboOf(p)));
         public string Scores => _logic == null ? "" : string.Join(" ", Players().Select(p => _logic.ScoreOf(p)));
         public string Result => DescribeResult();
@@ -118,8 +146,34 @@ namespace MemoryMatch
         /// <summary>リザルトで出した項目の数 / 全数。</summary>
         public string ResultRevealed => _result == null ? "" : $"{RevealedCount}/{_result.Count}";
 
+        public string Screen => _screen.ToString();
+        public bool MenuLocked => _logic == null && _menu.IsLocked;
+        public string Clock => _clock == null || _clock.Kind == ClockKind.None ? "" : _clock.Text;
+        public bool ClockRunning => _clock != null && _clock.Running;
+        public int Stage => _session?.Stage ?? 0;
+        public int MissesLeft => _session?.MissesLeft ?? -1;
+        public int TotalPairs => _session?.TotalPairs ?? 0;
+        public int TotalMisses => _session?.TotalMisses ?? 0;
+        public string Best => CurrentCategory == null ? "" : FormatBest(CurrentCategory);
+        public bool NewRecord => _newRecord;
+        public string Initials => _screen == MenuScreen.Initials ? _initials.Text : "";
+        public string InitialsFor => _screen == MenuScreen.Initials ? NameOf(_initialsPlayer) : "";
+        public string RankingCategory => RecordCategory.All[_rankingIndex].Key;
+        public string RankingLines => string.Join(" / ", _book.Rankings.Of(RecordCategory.All[_rankingIndex]).Select((e, i) => $"{i + 1} {e.Initials} {e.Value} {e.Stage} {e.Date}"));
+        public string Achieved => string.Join(" ", _book.Achieved.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        public string Unlocked => string.Join(" ", OpenSet.Items);
+        public string ToastLog => string.Join(" ", _toastLog);
+        public string CardBack => _book.CardBack.ToString();
+        public string TableColor => _book.Table.ToString();
+        public string SaveFile => _store.FilePath;
+        public double LastSaveMilliseconds => _store.LastSaveMilliseconds;
+
+        private UnlockSet OpenSet => unlockAll ? Unlocks.All : _book.Unlocked;
+
+        private RecordCategory CurrentCategory => _session == null ? null : RecordCategory.For(_session.Mode, PlayResult.DifficultyName(_session.Difficulty), _session.PlayerCount);
+
         private bool IsCpuTurn => _logic != null && !IsOver && _menu.IsCpu(_logic.CurrentPlayer);
-        private bool IsOver => _logic.Phase == GamePhase.Cleared || _logic.Phase == GamePhase.GameOver;
+        private bool IsOver => _session != null && _session.IsOver;
         private int RevealedCount => _timeline.Completed("Reveal") + (_timeline.Current == "Reveal" ? 1 : 0);
 
         private void Awake()
@@ -128,8 +182,11 @@ namespace MemoryMatch
             int seed = useFixedSeed ? fixedSeed : Guid.NewGuid().GetHashCode();
             _shuffler = new DeckShuffler(seed);
             _cpu = new CpuPlayer(seed);
-            _menu = new MenuState(SoundPlayer.LoadVolume());
+            _store = new RecordStore(saveFileName);
+            _book = _store.Load();
+            _menu = new MenuState(SoundPlayer.LoadVolume(), OpenSet) { CardBack = _book.CardBack, Table = _book.Table };
             BuildPresentation();
+            ApplyLook();
             Render();
         }
 
@@ -160,37 +217,60 @@ namespace MemoryMatch
             _overlay = gameObject.AddComponent<Overlay>();
             _overlay.Build(canvas, resultPanel.transform);
 
+            _hud = gameObject.AddComponent<HudClock>();
+            _hud.Build(canvas);
+            _screens = gameObject.AddComponent<RecordScreens>();
+            _screens.Build(canvas);
+            _toast = gameObject.AddComponent<Toast>();
+            _toast.Build(canvas);
+            _toast.Shown += () => _sound.Play(SoundId.Unlock);
+            // 暗転は記録画面より手前に出す
+            canvas.Find("Fade")?.SetAsLastSibling();
+
             foreach (var panel in statPanels) panel.Ticked += () => _sound.Play(SoundId.Tick);
             FitMenu();
         }
 
-        /// <summary>メニューに BGM・SE の行が増えたぶん、枠を広げて文字を少し小さくする。</summary>
+        /// <summary>メニューを2列にする。左はモード、右は画面・見た目・音量。見た目の見本を右列に置く。</summary>
         private void FitMenu()
         {
             foreach (var rect in menuPanel.GetComponentsInChildren<RectTransform>(true))
             {
-                if (rect.name == "MenuFrame") Resize(rect, -62f, 404f);
-                else if (rect.name == "MenuBody") rect.sizeDelta = new Vector2(rect.sizeDelta.x, 398f);
-                else if (rect.name == "MenuHelp") rect.GetComponent<Text>().text = "Up/Down: Mode / Volume   Left/Right: Difficulty / Players / Volume   Space: Start";
+                if (rect.name == "MenuFrame") Resize(rect, 0f, -58f, 1140f, 420f);
+                else if (rect.name == "MenuBody") rect.sizeDelta = new Vector2(1134f, 414f);
+                else if (rect.name == "MenuHelp") rect.GetComponent<Text>().text = "Up/Down: Select   Left/Right: Difficulty / Players / Look / Volume   Space: Start / Open";
             }
-            Resize(menuText.rectTransform, -62f, 394f);
-            menuText.fontSize = 34;
+            Resize(menuText.rectTransform, -282f, -58f, 520f, 400f);
+            menuText.fontSize = 28;
+            menuText.alignment = TextAnchor.MiddleLeft;
+            menuText.supportRichText = true;
+
+            _menuSide = Instantiate(menuText, menuText.transform.parent);
+            _menuSide.name = "MenuSide";
+            Resize(_menuSide.rectTransform, 300f, -58f, 520f, 400f);
+
+            _previewBack = UiBuilder.AddImage("PreviewBack", menuPanel.transform, ArtKind.CardBack, Color.white);
+            UiBuilder.Put(_previewBack, 495f, 5f, 58f, 81f);
+            _previewTable = UiBuilder.AddImage("PreviewTable", menuPanel.transform, ArtKind.Table, Color.white);
+            UiBuilder.Put(_previewTable, 495f, -80f, 112f, 63f);
         }
 
-        private static void Resize(RectTransform rect, float y, float height)
+        private static void Resize(RectTransform rect, float x, float y, float width, float height)
         {
-            rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, y);
-            rect.sizeDelta = new Vector2(rect.sizeDelta.x, height);
+            rect.anchoredPosition = new Vector2(x, y);
+            rect.sizeDelta = new Vector2(width, height);
         }
 
         private void Update()
         {
             bool changed = HandleInput();
             if (_atFadeMiddle != null && _timeline.ProgressOf("Fade") >= 0.5f) changed |= FlushSwitch();
+            if (_atStageEnd != null && _timeline.ProgressOf("StageClear") >= 1f) changed |= FlushStage();
             if (IsCpuTurn && !_timeline.IsRunning) changed |= StepCpu();
             if (changed) Render();
             _timeline.Advance(Time.deltaTime);
             if (_atFadeMiddle != null && _timeline.ProgressOf("Fade") >= 0.5f && FlushSwitch()) Render();
+            if (AdvanceClock(Time.deltaTime)) Render();
             Present();
         }
 
@@ -220,12 +300,33 @@ namespace MemoryMatch
             }
             if (key == GateKey.Escape || key == GateKey.Restart) FlushSwitch();
 
+            if (_screen == MenuScreen.Ranking || _screen == MenuScreen.Achievements)
+            {
+                if (key == GateKey.Escape) OpenScreen(MenuScreen.Menu);
+                else if (key == GateKey.Arrow) MoveRecordScreen(dx, dy);
+                else return false;
+                return true;
+            }
+
             if (_logic == null)
             {
-                if (key == GateKey.Space) BeginGame();
+                if (key == GateKey.Space) SelectMenu();
                 else if (key == GateKey.Arrow) MoveMenu(dx, dy);
                 else return false;
                 return true;
+            }
+
+            if (_screen == MenuScreen.Initials)
+            {
+                if (key == GateKey.Arrow)
+                {
+                    _initials.Move(dx, dy);
+                    _sound.Play(SoundId.Typing);
+                    return true;
+                }
+                // R・Esc は今の文字で確定してから従う
+                ConfirmInitials(key != GateKey.Space);
+                if (key == GateKey.Space) return true;
             }
 
             if (key == GateKey.Escape) BackToMenu();
@@ -244,9 +345,47 @@ namespace MemoryMatch
         private void MoveMenu(int dx, int dy)
         {
             int se = _menu.Volume.Se, bgm = _menu.Volume.Bgm;
+            var back = _menu.CardBack;
+            var table = _menu.Table;
             _menu.Move(dx, dy);
             if (_menu.Volume.Se != se || _menu.Volume.Bgm != bgm) _sound.ApplyVolume();
+            if (_menu.CardBack != back || _menu.Table != table)
+            {
+                _book.SetLook(_menu.CardBack, _menu.Table, OpenSet);
+                ApplyLook();
+                _store.Save(_book);
+            }
             _sound.Play(_menu.Volume.Se != se ? SoundId.VolumeCheck : SoundId.MenuMove);
+        }
+
+        /// <summary>メニューの Space: ランキング・実績は画面を開き、ほかは選んでいるモードで開始（未解放なら鳴るだけ）。</summary>
+        private void SelectMenu()
+        {
+            if (_menu.Row == Core.MenuRow.Ranking) OpenScreen(MenuScreen.Ranking);
+            else if (_menu.Row == Core.MenuRow.Achievements) OpenScreen(MenuScreen.Achievements);
+            else if (!_menu.Unlocks.IsModeOpen(_menu.Mode) || (_menu.HasDifficulty && !_menu.Unlocks.IsDifficultyOpen(_menu.DifficultyIndex))) _sound.Play(SoundId.Locked);
+            else BeginGame();
+        }
+
+        /// <summary>暗転してランキング・実績・メニューの画面を切り替える。</summary>
+        private void OpenScreen(MenuScreen screen)
+        {
+            _sound.Play(SoundId.MenuSelect);
+            _timeline.Play(new TimelineStep("Fade", FadeSeconds));
+            _atFadeMiddle = () =>
+            {
+                _screen = screen;
+                _achievementScroll = 0;
+            };
+        }
+
+        private void MoveRecordScreen(int dx, int dy)
+        {
+            int count = RecordCategory.All.Count;
+            if (_screen == MenuScreen.Ranking && dx != 0) _rankingIndex = (_rankingIndex + dx + count) % count;
+            else if (_screen == MenuScreen.Achievements && dy != 0) _achievementScroll = Mathf.Clamp(_achievementScroll + dy, 0, Achievements.All.Count - AchievementRows);
+            else return;
+            _sound.Play(SoundId.MenuMove);
         }
 
         /// <summary>メニューで決定: 暗転 → (中間で開始) → 配る → READY/GO →（対戦なら）最初の手番の帯。</summary>
@@ -269,6 +408,10 @@ namespace MemoryMatch
             {
                 StopEffects();
                 _logic = null;
+                _session = null;
+                _clock = null;
+                _screen = MenuScreen.Menu;
+                _menu.Unlocks = OpenSet;
                 foreach (var card in cards) card.ResetMotion();
             };
         }
@@ -304,15 +447,26 @@ namespace MemoryMatch
             return true;
         }
 
+        /// <summary>STAGE CLEAR の後の配り直しを今すぐ行う。</summary>
+        private bool FlushStage()
+        {
+            if (_atStageEnd == null) return false;
+            var action = _atStageEnd;
+            _atStageEnd = null;
+            action();
+            return true;
+        }
+
         /// <summary>待ち演出をすべて最後の状態にする。</summary>
         private void SkipEffects()
         {
             FlushSwitch();
+            FlushStage();
             _timeline.Skip();
             foreach (var card in cards) card.Finish();
         }
 
-        /// <summary>演出をすべて止める（R・Esc 用）。BGM は続ける。</summary>
+        /// <summary>演出をすべて止める（R・Esc 用）。BGM は続ける。記録を確定していないゲームは記録しない。</summary>
         private void StopEffects()
         {
             _timeline.Clear();
@@ -322,29 +476,60 @@ namespace MemoryMatch
             _celebration.StopAll();
             _overlay.StopAll();
             _resultView.Hide();
+            _screens.HideAll();
+            _toast.StopAll();
+            _hud.Hide();
             _sound.StopEffects();
             _sound.Duck(false);
             _result = null;
             _resultDone = false;
             _lastStep = "";
+            _atStageEnd = null;
+            _played = null;
+            _newRecord = false;
+            _initialsQueue.Clear();
+            if (_screen == MenuScreen.Initials) _screen = MenuScreen.Game;
         }
 
         private void StartGame()
         {
             StopEffects();
-            var deck = _shuffler.Next(_menu.Spec);
-            if (_logic == null)
-            {
-                _logic = new MemoryLogic(deck, _menu.PlayerCount, _menu.Spec);
-                LayOutBoard();
-            }
-            else _logic.Restart(deck);
+            _screen = MenuScreen.Game;
+            _session = new RunSession(_menu.Mode, _menu.Spec, _menu.PlayerCount);
+            _clock = new GameClock(ModeRules.ClockOf(_menu.Mode));
+            NewBoard(false);
             _cpu.Reset();
+        }
+
+        /// <summary>RunSession の決める盤面を配る。carry なら得点と連続数を引き継ぐ。</summary>
+        private void NewBoard(bool carry)
+        {
+            var spec = _session.NextSpec();
+            int score = carry ? _logic.Score : 0, combo = carry ? _logic.Combo : 0;
+            bool relayout = _logic == null || _logic.Spec != spec;
+            _logic = new MemoryLogic(_shuffler.Next(spec), _session.PlayerCount, spec, _session.MissLimitForBoard());
+            if (carry) _logic.Carry(score, combo);
+            if (relayout) LayOutBoard();
+            foreach (var card in cards) card.ResetMotion();
             _wasVisible = new bool[_logic.Spec.CardCount];
             _animateFlip = new bool[_logic.Spec.CardCount];
             _cpuTimer = 0f;
-            _snapPanels = true;
+            _snapPanels = !carry;
             _dealtCount = 0;
+        }
+
+        /// <summary>時計を進める。止める手順（配る・READY など）の間と終了後は止める。時間切れなら終える。</summary>
+        private bool AdvanceClock(float dt)
+        {
+            if (_clock == null || _session == null) return false;
+            _clock.Running = _clock.Kind != ClockKind.None && !IsOver && _atStageEnd == null && _atFadeMiddle == null
+                && !(_timeline.IsRunning && ModeRules.IsPaused(_timeline.Current));
+            _clock.Advance(dt);
+            if (!_clock.IsTimeUp || IsOver) return false;
+            _logic.TimeUp();
+            _session.End();
+            BeginResult();
+            return true;
         }
 
         private void PressSpace()
@@ -387,12 +572,31 @@ namespace MemoryMatch
                 _sound.Play(SoundId.Match, EffectLevel.For(combo).Level);
                 var target = statPanels[_logic.IsVersus ? player : 2];
                 foreach (int i in pair) _flight.Collect(cards[i], target.transform, target.Bounce);
+                _session.RecordMatch(combo, !_menu.IsCpu(player));
+                if (_clock.Kind == ClockKind.Remaining)
+                {
+                    _clock.AddBonus();
+                    _hud.Pop("+" + GameClock.Format(ModeRules.TimeLimitBonus * 10), new Color(0.55f, 1f, 0.55f));
+                }
             }
             else if (phaseBefore == GamePhase.PickSecond && _logic.Phase != GamePhase.PickSecond)
             {
                 foreach (int i in FaceUpCards()) cards[i].Wiggle();
                 _sound.Play(SoundId.Miss);
+                _session.RecordMiss();
+                if (_clock.Kind == ClockKind.Elapsed)
+                {
+                    _clock.AddPenalty();
+                    _hud.Pop("+" + GameClock.Format(ModeRules.TimeAttackPenalty * 10), new Color(1f, 0.5f, 0.45f));
+                }
             }
+
+            if (_logic.Phase == GamePhase.Cleared && phaseBefore != GamePhase.Cleared)
+            {
+                _session.OnBoardCleared(_logic.Misses);
+                if (_session.Continues) BeginStageClear();
+            }
+            else if (_logic.Phase == GamePhase.GameOver && phaseBefore != GamePhase.GameOver) _session.End();
 
             if (_logic.IsVersus && !IsOver && _logic.CurrentPlayer != player)
             {
@@ -402,15 +606,147 @@ namespace MemoryMatch
             if (!wasOver && IsOver) BeginResult();
         }
 
+        /// <summary>盤面をそろえて続くモード: STAGE CLEAR → 次の盤面を配る → READY/GO。時計はこの間止める。</summary>
+        private void BeginStageClear()
+        {
+            _timeline.Append(new TimelineStep("StageClear", StageClearSeconds));
+            _sound.Play(SoundId.Reveal);
+            _atStageEnd = () =>
+            {
+                NewBoard(true);
+                _timeline.Append(new TimelineStep("Deal", CardFlight.DealSeconds(_logic.Spec.CardCount)), new TimelineStep("Ready", ReadySeconds));
+            };
+        }
+
         private void BeginResult()
         {
+            _played = PlayResult.From(_session, _logic, Players().Select(p => _menu.IsCpu(p)).ToArray(), _clock.Kind == ClockKind.Elapsed ? _clock.Tenths : 0);
+            var category = RecordCategory.For(_played);
+            _newRecord = ResultPlayers(_played).Any(p => _book.Rankings.IsNewRecord(category, ProgressBook.ValueOf(_played, p)));
             _result = _logic.IsVersus
                 ? ResultScript.Versus(Players().Select(p => _logic.RankOf(p)).ToArray(), Players().Select(p => _menu.IsCpu(p)).ToArray())
-                : ResultScript.Solo(_logic.Phase == GamePhase.Cleared, _logic.Matched, _logic.Spec.PairCount, _logic.Misses, _logic.Spec.MissLimit, _logic.Score);
+                : SoloResult();
+            if (_newRecord && _logic.IsVersus) Notify("NEW RECORD!", "RECORD");
             _resultDone = false;
             _revealSounded = 0;
             _timeline.Append(Enumerable.Range(0, _result.Count).Select(_ => new TimelineStep("Reveal", ResultView.RevealSeconds)).ToArray());
             _sound.Duck(true);
+        }
+
+        /// <summary>1人用のリザルトの行。クラシックは 002 のまま。最後の行はスコア（数え上げに使う）。</summary>
+        private ResultScript SoloResult()
+        {
+            bool cleared = _logic.Phase == GamePhase.Cleared;
+            string record = _newRecord ? "  NEW RECORD!" : "";
+            string score = "SCORE  " + _logic.Score.ToString("#,0", System.Globalization.CultureInfo.InvariantCulture);
+            switch (_session.Mode)
+            {
+                case GameMode.TimeAttack:
+                    return ResultScript.Solo(new[] { "CLEAR!" + record, "TIME  " + _clock.Text, $"MISS  {_session.TotalMisses}", score }, _logic.Score, true);
+                case GameMode.TimeLimit:
+                    return ResultScript.Solo(new[] { "TIME UP" + record, $"PAIRS  {_session.TotalPairs}", score }, _logic.Score, _newRecord);
+                case GameMode.Endless:
+                    return ResultScript.Solo(new[] { "GAME OVER" + record, $"STAGE  {_session.Stage}", $"PAIRS  {_session.TotalPairs}", score }, _logic.Score, _newRecord);
+                default:
+                    var classic = ResultScript.Solo(cleared, _logic.Matched, _logic.Spec.PairCount, _logic.Misses, _logic.MissLimit, _logic.Score);
+                    if (!_newRecord) return classic;
+                    var lines = classic.Lines.ToArray();
+                    lines[0] += record;
+                    return ResultScript.Solo(lines, _logic.Score, classic.Celebrate);
+            }
+        }
+
+        /// <summary>記録の対象になりうる人（1人用は本人、対CPU は P1、対人は全員）。</summary>
+        private static IEnumerable<int> ResultPlayers(PlayResult r) =>
+            r.Mode == GameMode.VsHuman ? Enumerable.Range(0, r.PlayerCount).Where(p => r.Ranks[p] == 1) : new[] { 0 };
+
+        /// <summary>リザルトが出そろったら、上位に入った人のイニシャル入力へ。いなければすぐ記録を確定する。</summary>
+        private void BeginRecords()
+        {
+            if (_played == null) return;
+            _initialsQueue.Clear();
+            foreach (int p in _book.Candidates(_played)) _initialsQueue.Enqueue(p);
+            NextInitials();
+        }
+
+        private void NextInitials()
+        {
+            if (_initialsQueue.Count == 0)
+            {
+                _screen = MenuScreen.Game;
+                _screens.HideInitials();
+                FinishRecords();
+                return;
+            }
+            _initialsPlayer = _initialsQueue.Dequeue();
+            _initials = new InitialsInput(_book.LastInitials);
+            _screen = MenuScreen.Initials;
+        }
+
+        /// <summary>今の文字で登録する。all なら残りの人も同じ文字で登録する（R・Esc で抜けるとき）。</summary>
+        private void ConfirmInitials(bool all)
+        {
+            _book.Register(_played, _initialsPlayer, _initials.Text, Today);
+            _sound.Play(SoundId.MenuSelect);
+            if (all)
+            {
+                while (_initialsQueue.Count > 0) _book.Register(_played, _initialsQueue.Dequeue(), _initials.Text, Today);
+            }
+            NextInitials();
+        }
+
+        /// <summary>実績を判定し、新しく達成したものと解放したものを通知して保存する。</summary>
+        private void FinishRecords()
+        {
+            if (_played == null) return;
+            var before = OpenSet.Items.ToList();
+            foreach (var a in _book.Commit(_played, Today)) Notify("実績解除: " + a.Name, "ACH:" + a.Id);
+            foreach (var item in OpenSet.Items.Except(before)) Notify("NEW: " + Label(item), "NEW:" + item);
+            if (_newRecord && !_logic.IsVersus) _toastLog.Add("RECORD");
+            _played = null;
+            _store.Save(_book);
+        }
+
+        private void Notify(string message, string log)
+        {
+            _toast.Enqueue(message);
+            _toastLog.Add(log);
+        }
+
+        private static string Today => DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+        private static string Label(Unlockable item)
+        {
+            switch (item)
+            {
+                case Unlockable.Normal: return "NORMAL";
+                case Unlockable.Hard: return "HARD";
+                case Unlockable.TimeAttack: return "TIME ATTACK";
+                case Unlockable.TimeLimit: return "TIME LIMIT";
+                case Unlockable.Endless: return "ENDLESS";
+                case Unlockable.BackBlue: return "カード裏「青」";
+                case Unlockable.BackGold: return "カード裏「金」";
+                case Unlockable.BackBlack: return "カード裏「黒」";
+                case Unlockable.TableRed: return "テーブル「赤」";
+                case Unlockable.TableBlue: return "テーブル「青」";
+                default: return "テーブル「紫」";
+            }
+        }
+
+        private string FormatBest(RecordCategory category)
+        {
+            int? best = _book.Rankings.Best(category);
+            return best == null ? "" : category.Format(best.Value);
+        }
+
+        /// <summary>選んでいる見た目をカード裏・テーブル・メニューの見本に当てる。</summary>
+        private void ApplyLook()
+        {
+            TableArt.SetLook(_book.CardBack, _book.Table);
+            foreach (var art in FindObjectsByType<ArtImage>(FindObjectsInactive.Include)) art.Refresh();
+            ArtImage.Apply(_previewBack, ArtKind.CardBack);
+            ArtImage.Apply(_previewTable, ArtKind.Table);
+            if (_logic == null) foreach (var card in cards) card.ShowBack();
         }
 
         private int[] FaceUpCards() => Enumerable.Range(0, _logic.Spec.CardCount).Where(i => _logic.FaceAt(i) == CardFace.Up).ToArray();
@@ -457,10 +793,17 @@ namespace MemoryMatch
                 _goPlayed = true;
                 _sound.Play(SoundId.Go);
             }
-            string bannerLabel = _logic == null ? "" : NameOf(_bannerPlayer) + " のターン";
-            _overlay.Banner(_timeline.ProgressOf("Banner"), step == "Banner", bannerLabel, PlayerColors[_bannerPlayer]);
+            if (step == "StageClear") _overlay.Banner(_timeline.ProgressOf("StageClear"), true, $"STAGE {_session.Stage - 1} CLEAR", new Color(0.72f, 0.52f, 0.12f));
+            else
+            {
+                string bannerLabel = _logic == null ? "" : NameOf(_bannerPlayer) + " のターン";
+                _overlay.Banner(_timeline.ProgressOf("Banner"), step == "Banner", bannerLabel, PlayerColors[_bannerPlayer]);
+            }
 
             if (_logic == null) return;
+            if (_screen == MenuScreen.Initials) _screens.ShowInitials(NameOf(_initialsPlayer), _initials.Text, _initials.Position);
+            else _screens.HideInitials();
+            RenderHud();
             float deal = _timeline.ProgressOf("Deal");
             int dealt = CardFlight.Deal(cards, _logic.Spec.CardCount, deal, DeckPosition);
             if (deal < 1f && dealt > _dealtCount) _sound.Play(SoundId.Deal);
@@ -478,6 +821,7 @@ namespace MemoryMatch
             if (!_resultDone && shown == _result.Count && !_timeline.IsRunning)
             {
                 _resultDone = true;
+                BeginRecords();
                 if (_result.Celebrate)
                 {
                     _celebration.Play(Enumerable.Range(0, _logic.Spec.CardCount).Where(i => _logic.FaceAt(i) != CardFace.Down).Select(i => cards[i]));
@@ -494,13 +838,19 @@ namespace MemoryMatch
         private void Render()
         {
             bool inMenu = _logic == null;
-            menuPanel.SetActive(inMenu);
+            bool record = _screen == MenuScreen.Ranking || _screen == MenuScreen.Achievements;
+            menuPanel.SetActive(inMenu && !record);
             tableObjects.SetActive(!inMenu);
             if (inMenu)
             {
                 menuText.text = DescribeMenu();
+                _menuSide.text = DescribeMenuSide();
                 resultPanel.SetActive(false);
                 foreach (var panel in statPanels) panel.gameObject.SetActive(false);
+                _hud.Hide();
+                if (_screen == MenuScreen.Ranking) _screens.ShowScreen("RANKING", DescribeRanking(), "Left/Right: Category   Esc: Back");
+                else if (_screen == MenuScreen.Achievements) _screens.ShowScreen("ACHIEVEMENTS", DescribeAchievements(), "Up/Down: Scroll   Esc: Back");
+                else _screens.HideAll();
                 return;
             }
 
@@ -563,8 +913,12 @@ namespace MemoryMatch
                 }
                 return;
             }
-            statPanels[0].Show("PAIRS", $"{_logic.Matched} / {_logic.Spec.PairCount}", "", SoloColor, false);
-            statPanels[1].Show("MISS", $"{_logic.Misses} / {_logic.Spec.MissLimit}", "", SoloColor, false);
+            var mode = _session.Mode;
+            if (mode == GameMode.TimeLimit || mode == GameMode.Endless) statPanels[0].Show("PAIRS", _session.TotalPairs.ToString(), "", SoloColor, false);
+            else statPanels[0].Show("PAIRS", $"{_logic.Matched} / {_logic.Spec.PairCount}", "", SoloColor, false);
+            if (mode == GameMode.Endless) statPanels[1].Show("MISS LEFT", $"{_session.MissesLeft} / {ModeRules.EndlessMisses}", "", SoloColor, false);
+            else if (_logic.MissLimit == 0) statPanels[1].Show("MISS", _session.TotalMisses.ToString(), "", SoloColor, false);
+            else statPanels[1].Show("MISS", $"{_logic.Misses} / {_logic.MissLimit}", "", SoloColor, false);
             statPanels[2].ShowNumber("SCORE", _logic.Score, "", SoloColor, false);
             statPanels[3].Show("COMBO", _logic.Combo.ToString(), "", SoloColor, false);
         }
@@ -577,16 +931,87 @@ namespace MemoryMatch
 
         private Color OwnerColor(int index) => _logic.OwnerAt(index) < 0 ? Color.white : PlayerColors[_logic.OwnerAt(index)];
 
+        private const int AchievementRows = 12;
+        private const string LockMark = "<color=#9A8F78>[LOCK]</color> ";
+
+        private static readonly (GameMode Mode, string Label)[] MenuModes =
+        {
+            (GameMode.Solo, "CLASSIC"), (GameMode.TimeAttack, "TIME ATTACK"), (GameMode.TimeLimit, "TIME LIMIT"),
+            (GameMode.Endless, "ENDLESS"), (GameMode.VsCpu, "VS CPU"), (GameMode.VsHuman, "VS PLAYERS"),
+        };
+
+        private static string Mark(bool on) => on ? "> " : "   ";
+
+        /// <summary>左列: モード6行と、選んでいるモードの選択肢・鍵の理由。</summary>
         private string DescribeMenu()
         {
-            string Mark(bool on) => on ? "> " : "   ";
-            string Row(GameMode mode, string label) => Mark(_menu.Row == Core.MenuRow.Mode && _menu.Mode == mode) + label;
+            var open = _menu.Unlocks;
+            string rows = string.Join("\n", MenuModes.Select(m =>
+                Mark(_menu.Row == Core.MenuRow.Mode && _menu.Mode == m.Mode) + (open.IsModeOpen(m.Mode) ? "" : LockMark) + m.Label));
+            string option;
+            if (!_menu.IsSolo) option = $"< {_menu.PlayerCount} PLAYERS >  TRUMP {_menu.Spec.CardCount} CARDS";
+            else if (!_menu.HasDifficulty) option = "12 → 16 → 24 CARDS";
+            else option = $"< {(open.IsDifficultyOpen(_menu.DifficultyIndex) ? "" : LockMark)}{_menu.DifficultyName}  {_menu.Spec.CardCount} CARDS >";
+            string reason = _menu.IsLocked ? $"<size=22><color=#FFB0A0>{_menu.LockReason}</color></size>" : " ";
+            return $"{rows}\n\n{option}\n{reason}";
+        }
+
+        /// <summary>右列: ランキング・実績・見た目・音量。</summary>
+        private string DescribeMenuSide()
+        {
             string Bar(int level) => "< " + new string('■', level) + new string('□', VolumeSettings.Max - level) + " >";
-            string option = _menu.Mode == GameMode.Solo
-                ? $"< {_menu.DifficultyName}  {_menu.Spec.CardCount} CARDS >"
-                : $"< {_menu.PlayerCount} PLAYERS >  TRUMP {_menu.Spec.CardCount} CARDS";
-            return $"{Row(GameMode.Solo, "SOLO")}\n{Row(GameMode.VsCpu, "VS CPU")}\n{Row(GameMode.VsHuman, "VS PLAYERS")}\n\n{option}\n\n"
-                 + $"{Mark(_menu.Row == Core.MenuRow.Bgm)}BGM  {Bar(_menu.Volume.Bgm)}\n{Mark(_menu.Row == Core.MenuRow.Se)}SE    {Bar(_menu.Volume.Se)}";
+            string Line(Core.MenuRow row, string text) => Mark(_menu.Row == row) + text;
+            return string.Join("\n", new[]
+            {
+                Line(Core.MenuRow.Ranking, "RANKING"),
+                Line(Core.MenuRow.Achievements, $"ACHIEVEMENTS  {_book.Achieved.Count}/{Achievements.All.Count}"),
+                "",
+                Line(Core.MenuRow.CardBack, $"CARD BACK  < {_menu.CardBack} >"),
+                "",
+                Line(Core.MenuRow.Table, $"TABLE  < {_menu.Table} >"),
+                "",
+                Line(Core.MenuRow.Bgm, $"BGM  {Bar(_menu.Volume.Bgm)}"),
+                Line(Core.MenuRow.Se, $"SE    {Bar(_menu.Volume.Se)}"),
+            });
+        }
+
+        private string DescribeRanking()
+        {
+            var category = RecordCategory.All[_rankingIndex];
+            var list = _book.Rankings.Of(category);
+            var lines = new List<string> { $"<size=32><color=#FFD84D>< {category.Label} ></color></size>   ({_rankingIndex + 1}/{RecordCategory.All.Count})", "" };
+            for (int i = 0; i < RankingBook.Capacity; i++)
+            {
+                if (i >= list.Count) { lines.Add($"{i + 1,2}.   ---"); continue; }
+                var e = list[i];
+                string stage = category.Mode == GameMode.Endless ? $"   STAGE {e.Stage}" : "";
+                lines.Add($"{i + 1,2}.   {e.Initials}    {category.Format(e.Value),8}{stage}    <size=20>{e.Date}</size>");
+            }
+            return string.Join("\n", lines);
+        }
+
+        private string DescribeAchievements()
+        {
+            return string.Join("\n", Achievements.All.Skip(_achievementScroll).Take(AchievementRows).Select(a =>
+            {
+                bool done = _book.Achieved.TryGetValue(a.Id, out string date);
+                string head = done ? $"<color=#FFD84D>{a.Id}  {a.Name}</color>" : $"<color=#7F7F78>{a.Id}  {a.Name}</color>";
+                string tail = done ? $"<size=20>{date}</size>" : "<size=20><color=#7F7F78>未達成</color></size>";
+                return $"{head}   <size=22>{a.Condition}</size>   {tail}";
+            }));
+        }
+
+        /// <summary>得点枠の左右に BEST・ステージと時間を出す。</summary>
+        private void RenderHud()
+        {
+            var category = CurrentCategory;
+            string best = category == null ? "" : FormatBest(category);
+            string left = _session.Mode == GameMode.Endless ? $"STAGE\n<size=34>{_session.Stage}</size>" : best == "" ? "" : $"BEST\n<size=30>{best}</size>";
+            string right = _clock.Kind == ClockKind.Elapsed ? $"TIME\n<size=34>{_clock.Text}</size>"
+                : _clock.Kind == ClockKind.Remaining ? $"LEFT\n<size=34>{_clock.Text}</size>"
+                : _session.Mode == GameMode.Endless && best != "" ? $"BEST\n<size=30>{best}</size>" : "";
+            if (_logic.IsVersus) left = right = "";
+            _hud.Show(left, right);
         }
 
         private string DescribeResult()

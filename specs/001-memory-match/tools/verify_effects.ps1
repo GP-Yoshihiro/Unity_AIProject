@@ -44,7 +44,7 @@ foreach ($key in 'r','escape') {
   if (-not $done) { $script:ng++; "NG $key 未成立" }
 }
 "-- 対CPU: CPUの成立でも演出"
-Start-Sleep -Milliseconds 300; FastKey 'downArrow'; FastKey 'space'; Start-Sleep -Milliseconds 500; $c0=(FX).Count; $hit=$false; $i=0; $sw=[Diagnostics.Stopwatch]::StartNew()
+Start-Sleep -Milliseconds 300; for ($k=0;$k -lt 4;$k++) { FastKey 'downArrow' }; FastKey 'space'; Start-Sleep -Milliseconds 500; $c0=(FX).Count; $hit=$false; $i=0; $sw=[Diagnostics.Stopwatch]::StartNew()
 while (-not $hit -and $sw.Elapsed.TotalSeconds -lt 150) { $v=V; $f=FX
   if ($f.Count -gt $c0 -and [int]$v.CurrentPlayer -eq 1 -and $f.Playing) { FastShot 'E3_cpu_combo'; ChkF 'E3 CPUの成立で演出' ($f.Combo -ge 1 -and $f.Points -eq 100*[math]::Min($f.Combo,5)) $f; $hit=$true; break }
   $c0=[math]::Max($c0,$f.Count)

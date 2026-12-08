@@ -1,4 +1,5 @@
 using System;
+using MemoryMatch.Core;
 using UnityEngine;
 
 namespace MemoryMatch
@@ -11,6 +12,38 @@ namespace MemoryMatch
         private static readonly Sprite[] Cache = new Sprite[Enum.GetValues(typeof(ArtKind)).Length];
 
         private static readonly Color Gold = new Color(0.86f, 0.7f, 0.34f);
+
+        // カード裏の色: 地・線・宝石の濃い色・宝石の色（CardBack の順）
+        private static readonly Color[][] BackPalettes =
+        {
+            new[] { new Color(0.6f, 0.08f, 0.13f), new Color(0.82f, 0.4f, 0.4f), new Color(0.42f, 0.04f, 0.08f), new Color(0.75f, 0.15f, 0.2f) },
+            new[] { new Color(0.1f, 0.22f, 0.55f), new Color(0.45f, 0.6f, 0.88f), new Color(0.05f, 0.12f, 0.36f), new Color(0.2f, 0.38f, 0.78f) },
+            new[] { new Color(0.6f, 0.45f, 0.12f), new Color(0.92f, 0.8f, 0.45f), new Color(0.4f, 0.28f, 0.05f), new Color(0.98f, 0.9f, 0.6f) },
+            new[] { new Color(0.1f, 0.1f, 0.11f), new Color(0.36f, 0.36f, 0.4f), new Color(0.03f, 0.03f, 0.04f), new Color(0.3f, 0.3f, 0.34f) },
+        };
+
+        // フェルトの中央と端の色（TableColor の順）
+        private static readonly Color[][] FeltPalettes =
+        {
+            new[] { new Color(0.07f, 0.45f, 0.27f), new Color(0.015f, 0.2f, 0.12f) },
+            new[] { new Color(0.55f, 0.1f, 0.13f), new Color(0.22f, 0.03f, 0.05f) },
+            new[] { new Color(0.1f, 0.26f, 0.56f), new Color(0.03f, 0.08f, 0.24f) },
+            new[] { new Color(0.37f, 0.15f, 0.5f), new Color(0.13f, 0.04f, 0.2f) },
+        };
+
+        private static Color[] _back = BackPalettes[0];
+        private static Color[] _felt = FeltPalettes[0];
+
+        /// <summary>カード裏とテーブルの色を替える。描き直しは次に Get したとき。</summary>
+        public static void SetLook(CardBack back, TableColor table)
+        {
+            var newBack = BackPalettes[(int)back];
+            var newFelt = FeltPalettes[(int)table];
+            if (newBack != _back) Cache[(int)ArtKind.CardBack] = null;
+            if (newFelt != _felt) Cache[(int)ArtKind.Table] = null;
+            _back = newBack;
+            _felt = newFelt;
+        }
 
         public static Sprite Get(ArtKind kind)
         {
@@ -78,7 +111,7 @@ namespace MemoryMatch
             }
 
             float r = new Vector2(p.x / size.x, p.y / size.y).magnitude * 1.45f;
-            var felt = Color.Lerp(new Color(0.07f, 0.45f, 0.27f), new Color(0.015f, 0.2f, 0.12f), Mathf.Clamp01(r * r));
+            var felt = Color.Lerp(_felt[0], _felt[1], Mathf.Clamp01(r * r));
             float n = (Mathf.Repeat(Mathf.Sin(p.x * 12.9898f + p.y * 78.233f) * 4375.85f, 1f) - 0.5f) * 0.035f;
             felt = new Color(felt.r + n, felt.g + n, felt.b + n, 1f);
             felt = Line(felt, d + 7f, 2f, new Color(Gold.r, Gold.g, Gold.b, 0.75f));
@@ -102,15 +135,15 @@ namespace MemoryMatch
             float inner = Box(p, size, 9f, 10f);
             if (inner < 0f)
             {
-                color = new Color(0.6f, 0.08f, 0.13f);
+                color = _back[0];
                 float a = Mathf.Abs(Mathf.Repeat((p.x + p.y) / 16f, 1f) - 0.5f);
                 float b = Mathf.Abs(Mathf.Repeat((p.x - p.y) / 16f, 1f) - 0.5f);
-                if (Mathf.Min(a, b) < 0.1f) color = new Color(0.82f, 0.4f, 0.4f);
+                if (Mathf.Min(a, b) < 0.1f) color = _back[1];
                 else if (a > 0.38f && b > 0.38f) color = Gold;
                 color = Line(color, inner + 6f, 2f, new Color(0.97f, 0.93f, 0.85f, 1f));
                 float gem = Mathf.Abs(p.x) / 30f + Mathf.Abs(p.y) / 42f;
-                if (gem < 1f) color = gem > 0.86f ? Gold : new Color(0.42f, 0.04f, 0.08f);
-                if (gem < 0.42f) color = gem > 0.3f ? Gold : new Color(0.75f, 0.15f, 0.2f);
+                if (gem < 1f) color = gem > 0.86f ? Gold : _back[2];
+                if (gem < 0.42f) color = gem > 0.3f ? Gold : _back[3];
             }
             return Cover(d, Line(color, d + 1.5f, 2f, new Color(0.45f, 0.43f, 0.4f, 0.8f)));
         }
