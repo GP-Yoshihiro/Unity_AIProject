@@ -1,0 +1,19 @@
+{
+    "name": "MemoryMatch.Editor",
+    "rootNamespace": "MemoryMatch.EditorTools",
+    "references": [
+        "MemoryMatch.Rules",
+        "MemoryMatch.Game"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

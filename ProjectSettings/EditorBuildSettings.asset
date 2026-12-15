@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/MemoryMatch/Scenes/MemoryMatch.unity
+    guid: d2f9b139043361e4f8d8effcb0767ccb
+  - enabled: 1
     path: Assets/Scenes/SampleScene.unity
     guid: d42492c8af77fcf408086ee07c8fa616
   m_configObjects: {}
